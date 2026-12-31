@@ -34,8 +34,11 @@ def make_pdf(tmp_path: Path) -> PdfFactory:
         for page_text in pages:
             page = doc.new_page(width=595, height=842)
             if page_text:
-                rect = pymupdf.Rect(50, 50, 545, 792)
-                page.insert_textbox(rect, page_text, fontsize=11, fontname="helv")
+                rect = pymupdf.Rect(36, 36, 559, 806)
+                for fontsize in (11, 9, 7, 5):
+                    rc = page.insert_textbox(rect, page_text, fontsize=fontsize, fontname="helv")
+                    if rc >= 0:
+                        break
 
         if title or author:
             doc.set_metadata({"title": title, "author": author})
