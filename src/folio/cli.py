@@ -119,7 +119,11 @@ def ingest_cmd(
     paths: Annotated[list[Path], typer.Argument(help="PDF files or folders to ingest.")],
     deep: Annotated[
         bool,
-        typer.Option("--deep", help="Request optional Tier 2 Docling deep parse."),
+        typer.Option("--deep", help="Run optional Tier 2 Docling deep parse on flagged pages."),
+    ] = False,
+    force_deep: Annotated[
+        bool,
+        typer.Option("--force-deep", help="Upgrade all pages (not just flagged) with --deep."),
     ] = False,
     prune: Annotated[
         bool,
@@ -133,7 +137,7 @@ def ingest_cmd(
     db_path, is_global = _resolve_opts(ctx, db, use_global)
     try:
         with FolioEngine(db_path=db_path, use_global=is_global) as engine:
-            report = engine.ingest(paths, deep=deep, prune=prune)
+            report = engine.ingest(paths, deep=deep, force_deep=force_deep, prune=prune)
     except (FolioError, ValueError) as exc:
         _fail(str(exc), as_json=as_json)
 
@@ -159,6 +163,41 @@ def ingest_cmd(
     _console.print(
         f"added={report.added} updated={report.updated} unchanged={report.skipped_unchanged} "
         f"duplicate={report.skipped_duplicate} pruned={report.pruned} errors={report.errors}"
+    )
+
+
+@app.command("upgrade")
+def upgrade_cmd(
+    ctx: typer.Context,
+    doc_id: Annotated[str | None, typer.Argument(help="Optional doc_id to upgrade.")] = None,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Upgrade all pages instead of only flagged pages."),
+    ] = False,
+    device: Annotated[
+        str | None,
+        typer.Option("--device", help="Accelerator override: auto | cuda | mps | cpu."),
+    ] = None,
+    db: DbOption = None,
+    use_global: GlobalOption = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Upgrade flagged or complex pages using Tier 2 Docling deep parsing."""
+    db_path, is_global = _resolve_opts(ctx, db, use_global)
+    try:
+        with FolioEngine(db_path=db_path, use_global=is_global) as engine:
+            report = engine.upgrade_deep(doc_id=doc_id, force=force, device=device)
+    except (FolioError, ValueError) as exc:
+        _fail(str(exc), as_json=as_json)
+
+    if as_json:
+        _emit_json(report.to_dict())
+        return
+
+    _console.print(
+        f"status={report.status} upgraded_docs={report.upgraded_docs} "
+        f"upgraded_pages={report.upgraded_pages} chunks={report.total_chunks} "
+        f"device={report.device}"
     )
 
 

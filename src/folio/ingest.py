@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -17,6 +16,12 @@ from folio.config import (
     OVERLAP_CHUNK_TOKENS,
     TARGET_CHUNK_TOKENS,
     canonical_path_str,
+)
+from folio.deep_ingest import (
+    DOCLING_INSTALL_HINT,
+    DeepParser,
+    is_docling_available,
+    upgrade_documents_tier2,
 )
 from folio.models import (
     ChunkRecord,
@@ -357,12 +362,12 @@ def extract_pdf_tier1(
     return (record, pages, chunks)
 
 
-def _check_deep_status(deep: bool) -> str:
+def _check_deep_status(deep: bool, *, has_custom_parser: bool = False) -> str:
     if not deep:
         return "not_requested"
-    if importlib.util.find_spec("docling") is None:
-        return "unavailable (install optional extra: pip install 'folio-pdf[deep]')"
-    return "pending_v1_tier2"
+    if not has_custom_parser and not is_docling_available():
+        return DOCLING_INSTALL_HINT
+    return "ready"
 
 
 def ingest_paths(
@@ -371,11 +376,14 @@ def ingest_paths(
     *,
     embed_fn: EmbedFn | None = None,
     deep: bool = False,
+    force_deep: bool = False,
+    deep_parser: DeepParser | None = None,
+    deep_device: str | None = None,
     prune: bool = False,
 ) -> IngestReport:
     """Ingest PDF files or directories into FolioStorage with deduplication and optional pruning."""
     pdf_files, dir_roots = discover_pdf_paths(paths)
-    deep_status = _check_deep_status(deep)
+    deep_status = _check_deep_status(deep, has_custom_parser=deep_parser is not None)
 
     added = 0
     updated = 0
@@ -384,6 +392,7 @@ def ingest_paths(
     errors = 0
     pruned = 0
     results: list[IngestFileResult] = []
+    candidate_deep_doc_ids: list[str] = []
 
     for pdf_file in pdf_files:
         canonical = canonical_path_str(pdf_file)
@@ -404,6 +413,8 @@ def ingest_paths(
 
             if action == "skipped_unchanged":
                 skipped_unchanged += 1
+                if existing is not None:
+                    candidate_deep_doc_ids.append(existing.doc_id)
                 results.append(
                     IngestFileResult(
                         file_path=canonical,
@@ -442,6 +453,7 @@ def ingest_paths(
 
             storage.upsert_document_bundle(doc_rec, pages, chunks, embeddings)
             deep_pages = sum(1 for p in pages if p.needs_deep_parse)
+            candidate_deep_doc_ids.append(doc_rec.doc_id)
 
             if action == "updated":
                 updated += 1
@@ -478,6 +490,18 @@ def ingest_paths(
                 and storage.remove_document(stored_doc.doc_id)
             ):
                 pruned += 1
+
+    if deep and deep_status == "ready" and candidate_deep_doc_ids:
+        unique_ids = list(dict.fromkeys(candidate_deep_doc_ids))
+        deep_report = upgrade_documents_tier2(
+            storage,
+            doc_ids=unique_ids,
+            force_deep=force_deep,
+            embed_fn=embed_fn,
+            parser=deep_parser,
+            device=deep_device,
+        )
+        deep_status = deep_report.status
 
     return IngestReport(
         added=added,

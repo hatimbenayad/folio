@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -11,11 +12,17 @@ from folio.config import (
     DEFAULT_TOP_K,
     resolve_db_path,
 )
+from folio.deep_ingest import (
+    DeepParser,
+    upgrade_documents_tier2,
+    upgrade_documents_tier2_background,
+)
 from folio.embeddings import EmbeddingProvider, create_embedder
 from folio.ingest import ingest_paths
 from folio.ledger import list_claims, list_conflicts, record_claim, verify_ledger
 from folio.models import (
     ClaimStatus,
+    DeepUpgradeReport,
     DocumentNotFoundError,
     DocumentRecord,
     IngestReport,
@@ -65,15 +72,61 @@ class FolioEngine:
         paths: Sequence[Path | str],
         *,
         deep: bool = False,
+        force_deep: bool = False,
+        deep_parser: DeepParser | None = None,
+        deep_device: str | None = None,
         prune: bool = False,
     ) -> IngestReport:
-        """Ingest PDF files or directories with Tier 1 extraction and local embeddings."""
+        """Ingest PDF files or directories with Tier 1 extraction and optional Tier 2 upgrade."""
         return ingest_paths(
             self.storage,
             paths,
             embed_fn=self.embedder.embed_documents,
             deep=deep,
+            force_deep=force_deep,
+            deep_parser=deep_parser,
+            deep_device=deep_device,
             prune=prune,
+        )
+
+    def upgrade_deep(
+        self,
+        doc_id: str | None = None,
+        *,
+        force: bool = False,
+        device: str | None = None,
+        parser: DeepParser | None = None,
+    ) -> DeepUpgradeReport:
+        """Run on-demand Tier 2 Docling upgrade on flagged pages (or full doc if ``force=True``)."""
+        target_ids = [doc_id] if doc_id is not None else None
+        return upgrade_documents_tier2(
+            self.storage,
+            doc_ids=target_ids,
+            force_deep=force,
+            embed_fn=self.embedder.embed_documents,
+            parser=parser,
+            device=device,
+        )
+
+    def upgrade_deep_background(
+        self,
+        doc_id: str | None = None,
+        *,
+        force: bool = False,
+        device: str | None = None,
+        parser: DeepParser | None = None,
+    ) -> Future[DeepUpgradeReport]:
+        """Run Tier 2 Docling upgrade in the background while Tier 1 remains queryable."""
+        target_ids = [doc_id] if doc_id is not None else None
+        return upgrade_documents_tier2_background(
+            self.storage.db_path,
+            embedding_dim=self.embedder.dimension,
+            embedding_model=self.embedder.model_name,
+            embed_fn=self.embedder.embed_documents,
+            doc_ids=target_ids,
+            force_deep=force,
+            parser=parser,
+            device=device,
         )
 
     def doc_map(self, doc_id: str | None = None) -> list[DocumentRecord]:
