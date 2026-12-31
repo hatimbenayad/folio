@@ -22,6 +22,7 @@ from folio.models import (
     ChunkRecord,
     ChunkType,
     ClaimStatus,
+    DocumentNotFoundError,
     DocumentRecord,
     EmbeddingDimensionMismatchError,
     LedgerClaim,
@@ -587,6 +588,147 @@ class FolioStorage:
                     "INSERT INTO chunks_vec(chunk_rowid, embedding) VALUES (?, ?)",
                     (rowid, blob),
                 )
+
+    def get_flagged_page_numbers(self, doc_id: str) -> list[int]:
+        """Return sorted 1-based page numbers flagged ``needs_deep_parse = 1``."""
+        rows = self._conn.execute(
+            """
+            SELECT page_number FROM pages
+            WHERE doc_id = ? AND needs_deep_parse = 1
+            ORDER BY page_number ASC
+            """,
+            (doc_id,),
+        ).fetchall()
+        return [int(r["page_number"]) for r in rows]
+
+    def upgrade_pages_tier2(
+        self,
+        doc_id: str,
+        pages: Sequence[PageRecord],
+        chunks: Sequence[ChunkRecord],
+        embeddings: Sequence[Sequence[float]] | None = None,
+    ) -> list[ChunkRecord]:
+        """Atomically replace specific pages/chunks with Tier 2 parsed content.
+
+        Untouched pages and Evidence Ledger entries remain completely intact.
+        """
+        if embeddings is not None and len(embeddings) != len(chunks):
+            raise ValueError(
+                f"embeddings length ({len(embeddings)}) must match chunks length ({len(chunks)})"
+            )
+        if not pages:
+            return []
+
+        target_page_nums = sorted({p.page_number for p in pages})
+        placeholders = ",".join("?" for _ in target_page_nums)
+        persisted_chunks: list[ChunkRecord] = []
+
+        with self._conn:
+            existing = self._conn.execute(
+                "SELECT 1 FROM documents WHERE doc_id = ?", (doc_id,)
+            ).fetchone()
+            if existing is None:
+                raise DocumentNotFoundError(f"Document {doc_id!r} not found.")
+
+            old_rows = self._conn.execute(
+                f"""
+                SELECT chunk_rowid FROM chunks
+                WHERE doc_id = ? AND page_number IN ({placeholders})
+                """,
+                [doc_id, *target_page_nums],
+            ).fetchall()
+            if old_rows:
+                self._conn.executemany(
+                    "DELETE FROM chunks_vec WHERE chunk_rowid = ?",
+                    [(int(r["chunk_rowid"]),) for r in old_rows],
+                )
+            self._conn.execute(
+                f"DELETE FROM chunks WHERE doc_id = ? AND page_number IN ({placeholders})",
+                [doc_id, *target_page_nums],
+            )
+
+            for page in pages:
+                self._conn.execute(
+                    """
+                    INSERT INTO pages (
+                        doc_id, page_number, raw_text, char_count,
+                        has_embedded_text, needs_deep_parse, parse_tier, section_path
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(doc_id, page_number) DO UPDATE SET
+                        raw_text = excluded.raw_text,
+                        char_count = excluded.char_count,
+                        has_embedded_text = excluded.has_embedded_text,
+                        needs_deep_parse = excluded.needs_deep_parse,
+                        parse_tier = excluded.parse_tier,
+                        section_path = excluded.section_path
+                    """,
+                    (
+                        doc_id,
+                        page.page_number,
+                        page.raw_text,
+                        page.char_count,
+                        int(page.has_embedded_text),
+                        int(page.needs_deep_parse),
+                        page.parse_tier,
+                        page.section_path,
+                    ),
+                )
+
+            for idx, chunk in enumerate(chunks):
+                cur = self._conn.execute(
+                    """
+                    INSERT INTO chunks (
+                        chunk_id, doc_id, page_number, chunk_index, section_path,
+                        text, char_start, char_end, token_count, chunk_type,
+                        parse_tier, content_hash
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        chunk.chunk_id,
+                        doc_id,
+                        chunk.page_number,
+                        chunk.chunk_index,
+                        chunk.section_path,
+                        chunk.text,
+                        chunk.char_start,
+                        chunk.char_end,
+                        chunk.token_count,
+                        chunk.chunk_type,
+                        chunk.parse_tier,
+                        chunk.content_hash,
+                    ),
+                )
+                rowid = int(cur.lastrowid) if cur.lastrowid is not None else 0
+                if embeddings is not None:
+                    blob = serialize_vector(embeddings[idx], expected_dim=self.embedding_dim)
+                    self._conn.execute(
+                        "INSERT INTO chunks_vec(chunk_rowid, embedding) VALUES (?, ?)",
+                        (rowid, blob),
+                    )
+                persisted_chunks.append(
+                    ChunkRecord(
+                        chunk_id=chunk.chunk_id,
+                        doc_id=doc_id,
+                        page_number=chunk.page_number,
+                        chunk_index=chunk.chunk_index,
+                        section_path=chunk.section_path,
+                        text=chunk.text,
+                        char_start=chunk.char_start,
+                        char_end=chunk.char_end,
+                        token_count=chunk.token_count,
+                        chunk_type=chunk.chunk_type,
+                        parse_tier=chunk.parse_tier,
+                        content_hash=chunk.content_hash,
+                        chunk_rowid=rowid,
+                    )
+                )
+
+            self._conn.execute(
+                "UPDATE documents SET parse_tier = 2, updated_at = ? WHERE doc_id = ?",
+                (utc_now_iso(), doc_id),
+            )
+
+        return persisted_chunks
 
     def remove_document(self, doc_id: str) -> bool:
         """Atomically delete a document, pages, chunks, FTS5 entries, and vectors.

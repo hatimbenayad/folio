@@ -14,6 +14,12 @@ IngestFileStatus = Literal[
     "skipped_duplicate",
     "error",
 ]
+DeepDocStatus = Literal[
+    "upgraded",
+    "skipped_no_flagged_pages",
+    "unavailable",
+    "error",
+]
 
 
 class FolioError(Exception):
@@ -262,4 +268,64 @@ class IngestReport:
             "errors": self.errors,
             "deep_status": self.deep_status,
             "files": [item.to_dict() for item in self.files],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DeepBlock:
+    """Single structured Markdown block extracted by Tier 2 deep parsing."""
+
+    chunk_type: ChunkType
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeepPageResult:
+    """Structured Tier 2 parse output anchored to a single 1-based PDF page."""
+
+    page_number: int
+    blocks: tuple[DeepBlock, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DeepUpgradeDocResult:
+    """Tier 2 upgrade outcome for a single indexed document."""
+
+    doc_id: str
+    status: DeepDocStatus
+    upgraded_pages: tuple[int, ...] = ()
+    chunk_count: int = 0
+    device: str = "cpu"
+    message: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "doc_id": self.doc_id,
+            "status": self.status,
+            "upgraded_pages": list(self.upgraded_pages),
+            "chunk_count": self.chunk_count,
+            "device": self.device,
+            "message": self.message,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DeepUpgradeReport:
+    """Summary report for Tier 2 Docling deep upgrade operations."""
+
+    upgraded_docs: int
+    upgraded_pages: int
+    total_chunks: int
+    device: str
+    status: str
+    documents: tuple[DeepUpgradeDocResult, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "upgraded_docs": self.upgraded_docs,
+            "upgraded_pages": self.upgraded_pages,
+            "total_chunks": self.total_chunks,
+            "device": self.device,
+            "status": self.status,
+            "documents": [doc.to_dict() for doc in self.documents],
         }
