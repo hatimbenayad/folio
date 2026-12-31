@@ -13,6 +13,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from folio import __version__
+from folio.benchmark import BenchmarkScale, run_benchmark
 from folio.config import DEFAULT_READ_MAX_TOKENS, DEFAULT_TOP_K
 from folio.engine import FolioEngine
 from folio.mcp_server import run_mcp_server
@@ -549,6 +550,52 @@ def skill_cmd(
         _console.print(f"[green]Wrote SKILL.md to[/green] {write}")
         return
     typer.echo(content, nl=False)
+
+
+@app.command("bench")
+def bench_cmd(
+    scale: Annotated[
+        BenchmarkScale,
+        typer.Option("--scale", help="Corpus size: small (4 PDFs) or medium (6 PDFs, 36 pages)."),
+    ] = "medium",
+    embedder: Annotated[
+        str,
+        typer.Option("--embedder", help="Embedder backend: fastembed | hash."),
+    ] = "hash",
+    top_k: Annotated[
+        int,
+        typer.Option("--top-k", "-k", help="Top-k retrieval depth (1..20)."),
+    ] = DEFAULT_TOP_K,
+    markdown_out: Annotated[
+        Path | None,
+        typer.Option("--markdown-out", help="Optional path to write Markdown report."),
+    ] = None,
+    json_out: Annotated[
+        Path | None,
+        typer.Option("--json-out", help="Optional path to write JSON report."),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Run reproducible Raw PDF vs. Naive Markdown vs. Folio benchmark suite."""
+    try:
+        report = run_benchmark(scale=scale, embedder_kind=embedder, top_k=top_k)
+    except (FolioError, ValueError) as exc:
+        _fail(str(exc), as_json=as_json)
+
+    if markdown_out is not None:
+        markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        markdown_out.write_text(report.to_markdown(), encoding="utf-8")
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(
+            json.dumps(report.to_dict(), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    if as_json:
+        _emit_json(report.to_dict())
+        return
+    typer.echo(report.to_markdown())
 
 
 @app.command("mcp")
