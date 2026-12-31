@@ -88,13 +88,23 @@ This guarantees 100% deterministic page citations without heuristic post-hoc att
 
 ## 5. Tier 2 Deep Ingestion Contract (`Docling`, Issue #9)
 
-When `deep=True` is passed to `ingest`:
-1. Tier 1 runs first (if document is new/updated) so the corpus is immediately queryable.
-2. Check if optional dependency `docling` is importable:
-   - If unavailable (default MVP install): do NOT raise an unhandled error; return `deep_status = "unavailable"` with hint `Install optional extra: pip install 'folio[deep]'`.
-   - If available: detect accelerator (`CUDA` if torch CUDA available -> `MPS` on Apple Silicon -> fallback `CPU`).
-3. Process pages marked `needs_deep_parse = 1` (or all pages if `force_deep=True`), emitting structured Markdown and Markdown tables anchored to their exact 1-based `page_number`.
-4. Replace chunks for upgraded pages transactionally with `parse_tier = 2` and `chunk_type` in `('text', 'table', 'equation')`, re-embed those chunks, and update `documents.parse_tier = 2`.
+Tier 2 is provided by `folio.deep_ingest` behind the optional `[deep]` dependency group (`pip install 'folio-pdf[deep]'`).
+
+### Hardware Routing (`detect_accelerator`)
+- Respects `FOLIO_DEVICE` (`cuda` | `mps` | `cpu` | `auto`).
+- Otherwise probes `torch.cuda.is_available()` -> `"cuda"`, then `torch.backends.mps.is_available()` -> `"mps"`, and gracefully falls back to `"cpu"` when no GPU or PyTorch runtime is present.
+
+### On-Demand & Background Modes
+1. **On-Demand (`folio ingest <path> --deep` or `folio upgrade [doc_id]`):**
+   - Tier 1 runs first for any new/modified PDFs so the corpus is immediately queryable.
+   - If `docling` is not installed (default MVP install): completes Tier 1 without crashing and returns `deep_status = "unavailable (install optional extra: pip install 'folio-pdf[deep]')"`.
+   - Targets pages flagged `needs_deep_parse = 1` (or all pages when `force_deep=True`), including already-ingested Tier 1 documents that still have flagged pages.
+2. **Background Mode (`FolioEngine.upgrade_deep_background`):**
+   - Runs Tier 2 in a worker thread with its own SQLite WAL connection so concurrent Tier 1 searches and reads never block while Docling processes complex pages.
+3. **Structured Chunking & Atomic Replacement (`upgrade_pages_tier2`):**
+   - Preserves strict 1-based `page_number` anchors and exact `pages.raw_text[char_start:char_end] == chunk.text` offsets.
+   - Emits coherent `chunk_type = 'table'` (Markdown tables) and `chunk_type = 'equation'` blocks without shredding rows mid-table, while prose blocks follow deterministic page-anchored chunking with `parse_tier = 2`.
+   - Atomically replaces chunks, FTS5 rows, and `sqlite-vec` vectors ONLY for upgraded pages while leaving untouched pages and `evidence_ledger` intact (`folio ledger verify` audits any changed quotes cleanly).
 
 ---
 
