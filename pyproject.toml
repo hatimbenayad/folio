@@ -1,0 +1,99 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "folio-pdf"
+version = "0.1.0"
+description = "Local-first, verifiable PDF memory and retrieval engine for AI agents"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Folio Contributors" },
+]
+keywords = ["pdf", "rag", "sqlite", "sqlite-vec", "fts5", "mcp", "ai-agents", "local-first"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Text Processing :: Indexing",
+]
+dependencies = [
+    "pymupdf>=1.24.0",
+    "sqlite-vec>=0.1.6",
+    "fastembed>=0.4.0",
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+    "mcp>=1.2.0",
+]
+
+[project.optional-dependencies]
+deep = [
+    "docling>=2.0.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+]
+
+[project.scripts]
+folio = "folio.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/hatimbenayad/folio"
+Repository = "https://github.com/hatimbenayad/folio"
+Issues = "https://github.com/hatimbenayad/folio/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/folio"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src"
+strict = true
+warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "pymupdf",
+    "pymupdf.*",
+    "fitz",
+    "fitz.*",
+    "sqlite_vec",
+    "sqlite_vec.*",
+    "fastembed",
+    "fastembed.*",
+    "docling",
+    "docling.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
