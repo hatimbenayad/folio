@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "folio-pdf"
-version = "0.1.0"
+version = "1.0.0"
 description = "Local-first, verifiable PDF memory and retrieval engine for AI agents"
 readme = "README.md"
 license = { text = "MIT" }
@@ -14,7 +14,7 @@ authors = [
 ]
 keywords = ["pdf", "rag", "sqlite", "sqlite-vec", "fts5", "mcp", "ai-agents", "local-first"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",

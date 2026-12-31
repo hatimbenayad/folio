@@ -11,7 +11,7 @@ Folio turns folders of PDFs into a single portable SQLite memory file (`.folio/m
 - **Zero Paid APIs & Zero Infrastructure:** Runs 100% offline on consumer laptops (Windows, macOS, Linux). Everything lives inside one `.folio/memory.db` file.
 - **Two-Speed Ingestion:**
   - **Tier 1 (Instant, Default):** `PyMuPDF` extracts text, 1-based page anchors, and hierarchical TOC outlines in seconds—**never running OCR by default** on PDFs with embedded text.
-  - **Tier 2 (Deep Upgrade, Optional `[deep]`, v1.0.0 roadmap):** `Docling` upgrades scanned/tabular/equation pages without blocking initial search.
+  - **Tier 2 (Deep Upgrade, Optional `[deep]`):** `Docling` upgrades scanned/tabular/equation pages on-demand (`folio ingest --deep`, `folio upgrade`) or in the background (concurrent SQLite WAL) with automatic CUDA/MPS -> CPU fallback.
 - **Zero Schema Tax & Retrieval Bloat:**
   - **CLI-first + Tiny `SKILL.md` (<200 tokens):** Coding agents with shell access pay almost zero upfront prompt tax.
   - **Lean 5-tool MCP Server (`folio mcp`):** Only 5 tools (`ingest`, `doc_map`, `search`, `read_passage`, `ledger`) totaling ~575 schema tokens.
@@ -55,6 +55,8 @@ Requires Python 3.11+.
 
 ```bash
 uv tool install git+https://github.com/hatimbenayad/folio.git
+# With optional Tier 2 Docling deep parsing (tables, equations, scanned OCR):
+uv tool install "folio-pdf[deep] @ git+https://github.com/hatimbenayad/folio.git"
 ```
 
 ### Alternative: `pipx` or `pip`
@@ -136,11 +138,13 @@ Global database selectors (available on every command):
 | Command | Purpose |
 | --- | --- |
 | `folio init` | Initialize `.folio/memory.db` |
-| `folio ingest <paths...> [--deep] [--prune]` | Ingest PDFs/folders with SHA-256 deduplication |
+| `folio ingest <paths...> [--deep] [--force-deep] [--prune]` | Ingest PDFs/folders with SHA-256 deduplication and optional Tier 2 upgrade |
+| `folio upgrade [doc_id] [--force] [--device auto\|cuda\|mps\|cpu]` | Upgrade flagged/scanned/tabular pages using Tier 2 Docling deep parsing |
 | `folio map [doc_id]` | List indexed documents, metadata, and TOC outlines |
 | `folio search <query> [--doc ID] [--page N] [--section STR] [--top-k 5]` | Hybrid FTS5 + `sqlite-vec` RRF search (compact stubs only) |
 | `folio read <doc_id> [--chunk ID] [--page N] [--page-end N] [--max-tokens 800] [--neighbors 0]` | Read exact verbatim text within hard `max_tokens` cap |
 | `folio ledger add\|list\|verify\|conflicts` | Record verified claims, recall cross-session memory, and audit conflicts |
+| `folio bench [--scale small\|medium] [--embedder fastembed\|hash]` | Run reproducible Raw PDF vs. Naive Markdown vs. Folio benchmark suite |
 | `folio remove <doc_id>` | Remove a document, pages, chunks, FTS5 entries, and vectors |
 | `folio status` | Show DB path, counts, schema version, and embedding model |
 | `folio skill [--write PATH]` | Print or export the <200-token universal `SKILL.md` |
@@ -208,12 +212,30 @@ Folio is built using **AI-DLC + Specification-Driven Development (SDD)**. Every 
 
 ---
 
-## Roadmap
+## Benchmarks (Reproducible)
 
-- **`v0.1.0` (Current — MVP):** Single-file SQLite WAL + FTS5 + `sqlite-vec`, Tier 1 `PyMuPDF` ingestion, local ONNX `FastEmbed` embeddings, hybrid RRF search, bounded `read_passage`, verifiable Evidence Ledger, CLI, `<200`-token `SKILL.md`, and lean 5-tool MCP server.
-- **`v1.0.0` (Next):**
-  - Issue #9: Tier 2 `Docling` deep ingestion (`folio-pdf[deep]`) for dense tables, equations, and OCR-only scanned pages (CUDA/MPS with automatic CPU fallback).
-  - Issue #10: Reproducible benchmark suite comparing Raw PDF vs. Naive Markdown vs. Folio on latency, token burn, citation accuracy, and recall.
+Run the built-in offline benchmark suite with a single command:
+
+```bash
+folio bench --scale medium --embedder fastembed --markdown-out benchmark.md --json-out benchmark.json
+```
+
+Measured on **6 multi-domain PDFs (36 pages, 14,383 tokens, 18 ground-truth queries)** using local ONNX `BAAI/bge-small-en-v1.5` on Windows 11 CPU (8,000-token raw context budget):
+
+| Method | Ingest (ms) | Mean Query (ms) | p95 Query (ms) | Mean Tok / Query | Token Reduction vs Raw | Recall@1 | Recall@5 | Exact Page Citation |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **raw_pdf** | 185.8 | 0.73 | 0.79 | 7,998.0 | 0.0% | 44.4% | 44.4% | 0.0% |
+| **naive_markdown** | 185.6 | 0.06 | 0.11 | 1,985.7 | 75.2% | 94.4% | 100.0% | 16.7% |
+| **folio** | 12,087.0\* | **9.33** | **11.51** | **993.1** | **87.6%** | **100.0%** | **100.0%** | **100.0%** |
+
+\*Includes one-time cold ONNX model session initialization + embedding all 36 pages on CPU; incremental re-runs skip unchanged files via SHA-256 in milliseconds.
+
+---
+
+## Releases
+
+- **`v0.1.0` — MVP:** Single-file SQLite WAL + FTS5 + `sqlite-vec`, Tier 1 `PyMuPDF` ingestion, local ONNX `FastEmbed` embeddings, hybrid RRF search, bounded `read_passage`, verifiable Evidence Ledger, CLI, `<200`-token `SKILL.md`, and lean 5-tool MCP server.
+- **`v1.0.0` — Deep Intelligence & Benchmarks:** Tier 2 `Docling` deep ingestion (`folio-pdf[deep]`) for dense tables, equations, and OCR-only scanned pages (on-demand + concurrent WAL background upgrades with CUDA/MPS -> CPU fallback) and the reproducible `folio bench` benchmark suite.
 
 ---
 
